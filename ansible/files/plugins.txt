@@ -1,0 +1,7 @@
+configuration-as-code
+git
+workflow-aggregator
+credentials-binding
+docker-workflow
+aws-credentials
+job-dsl

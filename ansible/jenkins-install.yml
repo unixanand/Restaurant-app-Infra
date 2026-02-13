@@ -1,0 +1,140 @@
+---
+- name: Install fully automated Jenkins
+  hosts: jenkins
+  become: yes
+
+  vars:
+    jenkins_home: /var/lib/jenkins
+
+  tasks:
+
+    - name: Install dependencies
+      apt:
+        name:
+          - openjdk-17-jdk
+          - docker.io
+          - git
+          - unzip
+        update_cache: yes
+
+    - name: Enable Docker
+      systemd:
+        name: docker
+        enabled: yes
+        state: started
+
+    - name: Add Jenkins repo key
+      shell: |
+        curl -fsSL https://pkg.jenkins.io/debian-stable/jenkins.io-2023.key \
+        | tee /usr/share/keyrings/jenkins-keyring.asc > /dev/null
+
+    - name: Add Jenkins repository
+      shell: |
+        echo "deb [signed-by=/usr/share/keyrings/jenkins-keyring.asc] \
+        https://pkg.jenkins.io/debian-stable binary/" \
+        > /etc/apt/sources.list.d/jenkins.list
+
+    - name: Install Jenkins
+      apt:
+        name: jenkins
+        update_cache: yes
+        state: present
+
+    - name: Add Jenkins to docker group
+      user:
+        name: jenkins
+        groups: docker
+        append: yes
+
+    # -----------------------------
+    # Disable setup wizard
+    # -----------------------------
+    - name: Disable Jenkins setup wizard
+      copy:
+        dest: /etc/default/jenkins
+        content: |
+          JAVA_ARGS="-Djenkins.install.runSetupWizard=false"
+
+    # -----------------------------
+    # Install AWS CLI v2
+    # -----------------------------
+    - name: Download AWS CLI
+      get_url:
+        url: https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip
+        dest: /tmp/awscliv2.zip
+
+    - name: Unzip AWS CLI
+      unarchive:
+        src: /tmp/awscliv2.zip
+        dest: /tmp/
+        remote_src: yes
+
+    - name: Install AWS CLI
+      command: /tmp/aws/install
+      args:
+        creates: /usr/local/bin/aws
+
+    # -----------------------------
+    # Install Jenkins plugins
+    # -----------------------------
+    - name: Create plugins directory
+      file:
+        path: "{{ jenkins_home }}/plugins"
+        state: directory
+        owner: jenkins
+        group: jenkins
+
+    - name: Copy plugins list
+      copy:
+        src: files/plugins.txt
+        dest: /tmp/plugins.txt
+
+    - name: Install plugins
+      shell: |
+        jenkins-plugin-cli --plugin-file /tmp/plugins.txt
+      environment:
+        JENKINS_HOME: "{{ jenkins_home }}"
+
+    # -----------------------------
+    # Apply JCasC config
+    # -----------------------------
+    - name: Create JCasC directory
+      file:
+        path: "{{ jenkins_home }}/casc_configs"
+        state: directory
+        owner: jenkins
+        group: jenkins
+
+    - name: Copy JCasC config
+      copy:
+        src: files/jenkins.yaml
+        dest: "{{ jenkins_home }}/casc_configs/jenkins.yaml"
+        owner: jenkins
+        group: jenkins
+
+    - name: Enable JCasC
+      lineinfile:
+        path: /etc/default/jenkins
+        line: 'CASC_JENKINS_CONFIG={{ jenkins_home }}/casc_configs'
+
+    - name: Create init.groovy.d directory
+      file:
+        path: "{{ jenkins_home }}/init.groovy.d"
+        state: directory
+        owner: jenkins
+        group: jenkins
+
+    - name: Copy pipeline seed job
+      copy:
+        src: files/job.groovy
+        dest: "{{ jenkins_home }}/init.groovy.d/job.groovy"
+        owner: jenkins
+        group: jenkins
+
+
+    - name: Restart Jenkins
+      systemd:
+        name: jenkins
+        state: restarted
+        enabled: yes
+
